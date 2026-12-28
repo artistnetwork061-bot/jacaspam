@@ -8,7 +8,8 @@ const words={en:['Welcome','Chats','Trading Class','Payment','English Class','Co
 let lang=localStorage.getItem('jacaspam-language')||'en', token=storage.getItem(KEY)||'', user=null, links={}, vapid='', tab='chat', member='', chat=[], overview=null, reply=null, editing=null, upload=null, installEvent=null, reg=false, pollBusy=false, actionBusy=false, toastTimer, notificationCount=0, updateMark=null, lastPoll=0, chatSignature='', dismissedInstall=false, dismissedPush=false, chatEpoch=0, lastMeta=0, nextPoll=0, pushRegistered='', outbox=new Map(),chatLoaded=false,chatError='',legacyChat=false,hydrating=false,refreshing=false,updatePending=false,forceCheckQueued=false,badgeSnapshot=null,resetToken='';
 // Member-only last known chat, encrypted using the existing random session token.
 // Stores no password, file bytes or additional bearer token. Cleared at sign-out/reset.
-const CACHE_KEY='jacaspam-member-history-v1';let cacheGeneration=0,needsHydrate=true,backendVersion='',workerVersion='',readTimer=0,reading=false,lastPushSave=0,lastCacheSig='',lastCacheAt=0;
+const CACHE_KEY='jacaspam-member-history-v1';const deleting=new Map();let pushEnrollment=null,subscriptionSave=null;
+let cacheGeneration=0,needsHydrate=true,backendVersion='',workerVersion='',readTimer=0,reading=false,lastPushSave=0,lastCacheSig='',lastCacheAt=0;
 function chatValid(rows){return Array.isArray(rows)&&rows.length<=150&&rows.every(m=>m&&typeof m.id==='string'&&['member','support'].includes(m.sender)&&Number.isFinite(m.at));}
 async function cacheKey(session){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('jacaspam-member-cache-v1\0'+session));return crypto.subtle.importKey('raw',digest,'AES-GCM',false,['encrypt','decrypt']);}
 function encode64(bytes){let x='';for(let i=0;i<bytes.length;i+=8192)x+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(x);}
@@ -38,7 +39,7 @@ function eraseMemberCache(){cacheGeneration++;lastCacheSig='';lastCacheAt=0;if(!
 function updateVersionInfo(m){if(m.backendVersion)backendVersion=m.backendVersion;if(m.workerVersion)workerVersion=m.workerVersion;}
 function scheduleRead(){clearTimeout(readTimer);if(!user||document.hidden||(!ADMIN&&tab!=='chat')||(ADMIN&&!member))return;readTimer=setTimeout(()=>ackVisible().catch(()=>{}),350);}
 async function ackVisible(){
- if(reading||needsHydrate||!user||document.hidden||(!ADMIN&&tab!=='chat')||(ADMIN&&!member))return;
+ if(reading||deleting.has(member)||needsHydrate||!user||document.hidden||(!ADMIN&&tab!=='chat')||(ADMIN&&!member))return;
  const box=$('messages');if(!box?.querySelectorAll||!box.getBoundingClientRect)return;
  const frame=box.getBoundingClientRect(),side=ADMIN?'support':'member',wanted=new Set(chat.filter(m=>m.sender!==side&&!m.read).map(m=>m.id));
  const ids=[...box.querySelectorAll('[data-mid]')].filter(el=>{if(!wanted.has(el.dataset.mid))return false;const r=el.getBoundingClientRect();return Math.min(r.bottom,frame.bottom,window.innerHeight||frame.bottom)-Math.max(r.top,frame.top,0)>=Math.min(24,r.height/2)&&r.height>0;}).map(el=>el.dataset.mid);
@@ -54,13 +55,16 @@ async function api(action,data={}){
  const session=token,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
  try{
   const res=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',...(session?{Authorization:'Bearer '+session}:{})},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'omit',signal:controller.signal});
-  let r;try{r=await res.json();}catch{throw Error('Server response unavailable. Please retry.');}
+  let r;try{r=await res.json();}catch{throw Error('Server returned an unexpected response. Please retry.');}
   if(!r.ok){if(res.status===401&&session&&session===token&&action!=='login'&&action!=='register'){clearSession();renderAuth();}throw Object.assign(Error(r.error||'Request failed.'),{status:res.status});}
   return r.data;
- }catch(e){if(e.name==='AbortError'||e instanceof TypeError)throw Error('Connection interrupted. Please retry.');throw e;}
+ }catch(e){if(e.name==='AbortError'||e instanceof TypeError)throw Error(e.name==='AbortError'?'The server took too long to respond. Please retry.':'Network connection unavailable. Please retry.');throw e;}
  finally{clearTimeout(timer);}
 }
-function renderLoading(message='',retry=false){if(user&&document.querySelector('.shell,.admin-shell'))return;app.innerHTML=`<div class="auth"><div class="panel"><header class="header"><h1>${ADMIN?'Jacaspam Admin':'Jacaspam'}</h1></header><div class="loading-panel"><p role="status">${h(message)}</p>${retry?'<button class="primary" data-act="retryConnection">Retry connection</button>':''}</div></div>${footer()}</div>`;}
+function renderLoading(message='Restoring your session…',retry=false){
+ if(user&&document.querySelector('.shell,.admin-shell'))return;
+ app.innerHTML=authLayout(`<div class="auth-content connection-panel"><div class="auth-heading"><h2>${retry?'Connection interrupted':'Welcome back'}</h2><p role="status">${h(message)}</p></div>${retry?'<button class="primary auth-submit" data-act="retryConnection">Retry connection</button>':'<div class="connection-progress" role="status" aria-label="Restoring session"><span></span></div>'}<div class="auth-switch"><button class="auth-secondary" data-act="freshLogin">Return to sign in</button></div></div>`,false);
+}
 function badgeCount(value){return Number.isSafeInteger(value)&&value>=0?value:null;}
 function updateDeviceBadge(n){n=badgeCount(n);if(n===null)return;if(typeof navigator.setAppBadge==='function'){Promise.resolve(n?navigator.setAppBadge(n):navigator.clearAppBadge?.()).catch(()=>{});} }
 function validBadge(b){return b&&/^[a-f0-9]{64}$/.test(b.owner||'')&&badgeCount(b.count)!==null&&Number.isFinite(b.at)&&Array.isArray(b.ids);}
@@ -68,8 +72,8 @@ function postBadge(message,session=token){if(!navigator.serviceWorker)return fal
 function applyBadgeSnapshot(b,fallback){if(validBadge(b)){if(badgeSnapshot?.owner===b.owner&&badgeSnapshot.at>b.at)return;badgeSnapshot=b;notificationCount=b.count;if(!postBadge({type:'JACASPAM_BADGE_SNAPSHOT',...b}))updateDeviceBadge(b.count);}
  else if(!badgeSnapshot&&badgeCount(fallback)!==null){notificationCount=fallback;updateDeviceBadge(fallback);}}
 async function clearDeviceNotifications(clear=true){try{const r=await navigator.serviceWorker?.getRegistration();if(r)for(const n of await r.getNotifications())if(n.tag?.startsWith('jacaspam-'))n.close();}catch{}if(clear){const previousOwner=badgeSnapshot?.owner;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner});updateDeviceBadge(0);}}
-function clearSession(){const previousOwner=badgeSnapshot?.owner;eraseMemberCache();clearTimeout(readTimer);needsHydrate=true;token='';user=null;storage.removeItem(KEY);reply=null;editing=null;upload=null;chat=[];chatSignature='';member='';overview=null;chatEpoch++;outbox.clear();pushRegistered='';lastMeta=0;chatLoaded=false;chatError='';legacyChat=false;updateMark=null;notificationCount=0;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner},'');updateDeviceBadge(0);modal.replaceChildren();}
-const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.2.1')}</div>`;
+function clearSession(){const previousOwner=badgeSnapshot?.owner;eraseMemberCache();clearTimeout(readTimer);needsHydrate=true;token='';user=null;storage.removeItem(KEY);reply=null;editing=null;upload=null;chat=[];chatSignature='';member='';overview=null;chatEpoch++;outbox.clear();deleting.clear();pushEnrollment=null;subscriptionSave=null;pushRegistered='';lastMeta=0;chatLoaded=false;chatError='';legacyChat=false;updateMark=null;notificationCount=0;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner},'');updateDeviceBadge(0);modal.replaceChildren();}
+const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.2.2')}</div>`;
 const langSelect=()=>`<select id="language" aria-label="Language">${Object.entries(langNames).map(([k,v])=>`<option value="${k}" ${lang===k?'selected':''}>${v}</option>`).join('')}</select>`;
 // A consistent, compact login, registration and recovery experience.
 const authText={
@@ -102,16 +106,23 @@ function renderAuth(){
 }
 function renderForgot(){app.innerHTML=authLayout(`<form id="forgotForm" class="auth-content"><div class="auth-heading"><h2>Forgot password?</h2><p>Enter the email associated with your account. We’ll send a one-time reset link.</p></div><label for="resetEmail">Email address</label><input id="resetEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="none" maxlength="254" required placeholder="name@example.com"><p id="resetStatus" class="auth-feedback" role="status" aria-live="polite"></p><button class="primary auth-submit" type="submit">Send reset link</button><div class="auth-switch"><button class="auth-secondary" type="button" data-act="backLogin">Back to sign in</button></div></form>`,false);}
 function renderReset(){app.innerHTML=authLayout(`<form id="resetForm" class="auth-content"><div class="auth-heading"><h2>Set a new password</h2><p>Choose a new password for your Jacaspam account.</p></div><label for="resetPassword">New password</label>${passwordField('resetPassword','new-password',6)}<label for="resetConfirm">Confirm password</label>${passwordField('resetConfirm','new-password',6)}<small class="auth-password-hint">At least 6 characters. Use a longer, unique password when possible.</small><div id="resetStatus" class="auth-feedback" role="status" aria-live="polite"></div><button class="primary auth-submit" type="submit">Reset password</button><div class="auth-switch"><button class="auth-secondary" type="button" data-act="backLogin">Back to sign in</button></div></form>`,false);}
-async function startSession(result){token=result.token;user=result.user;if(ADMIN&&user.role!=='admin'){await api('logout').catch(()=>{});clearSession();throw Error('Administrator access required.');}if(!ADMIN&&user.role==='admin'){await api('logout').catch(()=>{});clearSession();throw Error('Use Admin.html for your administrator account.');}storage.setItem(KEY,token);lang=user.language||'en';localStorage.setItem('jacaspam-language',lang);tab='chat';needsHydrate=true;if(!ADMIN)renderMember();else renderLoading();await connect();}
+async function startSession(result){token=result.token;user=result.user;if(ADMIN&&user.role!=='admin'){await api('logout').catch(()=>{});clearSession();throw Error('Administrator access required.');}if(!ADMIN&&user.role==='admin'){await api('logout').catch(()=>{});clearSession();throw Error('Use Admin.html for your administrator account.');}storage.setItem(KEY,token);lang=user.language||'en';localStorage.setItem('jacaspam-language',lang);tab='chat';needsHydrate=true;if(!ADMIN)renderMember();else renderLoading('Opening your administrator dashboard…');await connect();}
+function validOverview(o){return !!o&&Array.isArray(o.members)&&o.members.every(m=>m&&typeof m.key==='string')&&o.settings&&typeof o.settings==='object';}
 async function hydrate(){
- const session=token;let m;
- if(!ADMIN){try{m=await api('boot');}catch(e){if(!/unknown action|unsupported action|not found/i.test(e.message))throw e;}}
- if(!m)m=await api('me');
+ const session=token;let m,o;
+ if(ADMIN){
+  try{o=await api('adminBoot');m=o;}catch(e){if(!/unknown action|unsupported action|not found/i.test(e.message))throw e;}
+  if(!o){m=await api('me');if(session!==token)return;if(m?.user?.role!=='admin'){clearSession();renderAuth();throw Error('Administrator access required.');}o=await api('adminOverview');}
+  if(!validOverview(o))throw Error('Administrator dashboard response unavailable.');
+ }else{
+  try{m=await api('boot');}catch(e){if(!/unknown action|unsupported action|not found/i.test(e.message))throw e;}
+  if(!m)m=await api('me');
+ }
  if(!session||session!==token)return;
  if(!m?.user)throw Error('Account response unavailable. Please retry.');
  user=m.user;if(ADMIN!==(user.role==='admin')){clearSession();renderAuth();throw Error(ADMIN?'Administrator access required.':'Use Admin.html for your administrator account.');}
- updateVersionInfo(m);links=m.links||{};vapid=m.vapidPublicKey||'';applyBadgeSnapshot(m.badge,m.notifications);lang=user.language||lang;updateMark=m.update;localStorage.setItem('jacaspam-update-marker',String(updateMark));needsHydrate=false;
- if(ADMIN){overview=await api('adminOverview');if(session!==token)return;applyBadgeSnapshot(overview.badge,overview.unread);renderAdmin();}
+ updateVersionInfo(m);links=m.links||{};vapid=m.vapidPublicKey||'';applyBadgeSnapshot(m.badge,m.notifications);lang=user.language||lang;updateMark=m.update;localStorage.setItem('jacaspam-update-marker',String(updateMark));
+ if(ADMIN){overview=o;applyMeta(o);renderAdmin();}
  else{
   if(chatValid(m.messages)){chat=m.messages;chatLoaded=true;chatError='';}
   const draft=$('draft')?.value||'',oldBox=$('messages'),oldTop=oldBox?.scrollTop,oldBottom=oldBox?oldBox.scrollHeight-oldBox.scrollTop-oldBox.clientHeight<90:true;
@@ -119,9 +130,12 @@ async function hydrate(){
   if(!chatValid(m.messages)&&tab==='chat')try{await loadChat();}catch{}
   saveMemberCache();scheduleRead();
  }
- lastMeta=Date.now();setTimeout(maybePrompts,500);setTimeout(()=>checkAppUpdate().catch(()=>{}),1200);
+ needsHydrate=false;lastMeta=Date.now();setTimeout(maybePrompts,500);setTimeout(()=>checkAppUpdate().catch(()=>{}),1200);
 }
-async function connect(){if(hydrating||!token)return;hydrating=true;try{await hydrate();}catch(e){if(token){needsHydrate=true;nextPoll=Date.now()+5000;if(user&&document.querySelector('.shell,.admin-shell')){chatError='';renderChatStatus();}else renderLoading('Unable to connect. Please retry.',true);setTimeout(()=>{if(needsHydrate&&!document.hidden&&navigator.onLine)connect();},5000);}else{renderAuth();toast(e.message);}}finally{hydrating=false;}}
+async function connect(){
+ if(hydrating||!token)return;hydrating=true;const session=token;
+ try{await hydrate();}catch(e){if(session!==token)return;if(token){needsHydrate=true;nextPoll=Date.now()+12000;if(user&&document.querySelector('.shell,.admin-shell')){chatError=chatLoaded?'':e.message;renderChatStatus();toast(e.message);}else renderLoading(e.message||'Unable to connect. Please retry.',true);}else renderAuth();}finally{hydrating=false;}
+}
 function renderMember(){document.documentElement.lang=lang;const nav=[['chat','chat',1],['trading','chart',2],['payment','card',3],['english','school',4],['computer','computer',5],['tax','tax',6],['hha','health','HHA'],['pca','user','PCA'],['cpr','heart','CPR']];app.innerHTML=`<div class="shell"><div class="panel"><header class="header"><div class="row between"><h1>Jacaspam</h1><div class="row"><button class="round relative" data-act="notifications" aria-label="${h(t(8))}">${icon('bell')}<span id="bellBadge" class="badge ${notificationCount?'':'hidden'}">${notificationCount}</span></button><button class="round" data-act="profile" aria-label="${h(t(7))}">${icon('user')}</button></div></div><div class="row between"><small>${h(t(0))}, ${h(user.first)} ${h(user.last)}</small><div class="row">${icon('globe')}${langSelect()}</div></div></header><nav class="nav">${nav.map(([id,i,l])=>`<button class="${tab===id?'active':''}" data-act="tab" data-tab="${id}">${icon(i)}${h(typeof l==='number'?t(l):l)}</button>`).join('')}</nav><div id="content">${tab==='chat'?chatFrame():tab==='profile'?profileView():tab==='notifications'?'<div class="section" id="noticeList"></div>':services(tab)}</div></div><div class="center"><button class="refresh-small" data-act="refresh">${icon('refresh')} Refresh Application</button></div>${footer()}</div>`;if(tab==='chat'){chatSignature='';renderMessages(true);}if(tab==='notifications')loadNotifications().catch(e=>toast(e.message));}
 function safeLink(s){try{let u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password?u.href:'';}catch{return '';}}
 function linkCard(title,k,label){let url=safeLink(links[k]);return `<div class="service"><h3>${h(title)}</h3>${url?`<a href="${h(url)}" target="_blank" rel="noopener noreferrer">${h(label||title)}</a>`:`<small>${h(t(24))}</small>`}</div>`;}
@@ -137,7 +151,7 @@ function applyMeta(m){
 }
 function renderChatStatus(){const el=$('chatStatus');if(!el)return;const text=chatError&&!chatLoaded?'Unable to retrieve messages. Tap Refresh to retry.':'';el.textContent=text;el.classList.toggle('hidden',!text);}
 async function loadChat(){
- if(!user||document.hidden||(!ADMIN&&tab!=='chat')||(ADMIN&&!member))return;
+ if(!user||document.hidden||(!ADMIN&&tab!=='chat')||(ADMIN&&!member)||deleting.has(member))return;
  const target=member,epoch=chatEpoch,session=token,data={...chatData(),readMode:'explicit'};
  const current=()=>!!user&&session===token&&target===member&&epoch===chatEpoch&&(ADMIN||tab==='chat');
  try{
@@ -153,8 +167,31 @@ async function loadChat(){
   applyMeta(result);const knownRead=new Set(chat.filter(m=>m.read).map(m=>m.id));chat=result.messages.map(m=>knownRead.has(m.id)?{...m,read:true}:m);chatLoaded=true;chatError='';for(const row of chat){if(row.clientId)outbox.delete(row.clientId);}renderMessages();renderChatStatus();saveMemberCache();scheduleRead();
  }catch(e){if(!current())return;chatError=chatLoaded?'':'Could not load messages.';renderChatStatus();renderMessages();throw e;}
 }
-function visibleMessages(){return [...chat,...[...outbox.values()].filter(m=>m.target===member&&!chat.some(x=>x.clientId===m.clientId))];}
-function renderMessages(force=false){const el=$('messages');if(!el)return;const rows=visibleMessages();let sig=JSON.stringify([chatLoaded,chatError,rows.map(({request,...m})=>m)]);if(!force&&sig===chatSignature){renderChatStatus();return;}let bottom=force||el.scrollHeight-el.scrollTop-el.clientHeight<90;chatSignature=sig;const side=ADMIN?'support':'member';el.innerHTML=rows.length?rows.map(m=>`<article data-mid="${h(m.id)}" class="bubble ${m.sender===side?'own':''}"><div class="sender">${m.sender===side?'You':m.sender==='support'?'Jacaspam Support':h(overview?.members.find(x=>x.key===member)?.first||'Member')}</div>${m.reply?`<div class="quote">${h(m.reply)}</div>`:''}${h(m.text)}${m.attachment?(m.pending||m.failed?`<small class="attachment">${icon('clip')} ${h(m.attachment.name)}</small>`:`<button class="attachment" data-act="download" data-id="${h(m.attachment.id)}">${icon('clip')} ${h(m.attachment.name)}</button>`):''}<div class="meta">${m.edited?'Edited · ':''}${h(new Date(m.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}))}${m.sender===side?`<span class="check ${m.read?'read':''}" title="${m.failed?'Not confirmed':m.pending?'Sending':m.read?'Read':'Saved'}">${m.failed?'!':m.pending?'✓':'✓✓'}</span>`:''}${m.failed?`<button class="retry" data-act="retrySend" data-id="${h(m.clientId)}">Retry</button>`:m.pending?'':`<button data-act="messageMenu" data-id="${h(m.id)}" aria-label="Message options">${icon('more')}</button>`}</div></article>`).join(''):(chatLoaded?'<div class="center muted">No messages yet.</div>':'');renderChatStatus();if(bottom)el.scrollTop=el.scrollHeight;el.onscroll=scheduleRead;scheduleRead();}
+function visibleMessages(){const d=deleting.get(member),saved=d?chat.filter(m=>!d.clear&&m.id!==d.id):chat;return [...saved,...[...outbox.values()].filter(m=>m.target===member&&!chat.some(x=>x.clientId===m.clientId))];}
+async function beginDelete(kind,id){
+ if(!user||needsHydrate)throw Error('Connect to Jacaspam before deleting messages.');
+ const target=member,session=token,clear=kind==='clearChat'||kind==='deleteChat',everyone=kind==='deleteEveryone';
+ if(deleting.has(target))throw Error('A deletion is already being saved in this conversation.');
+ if(!clear&&!chat.some(m=>m.id===id))return;
+ if(!confirm(clear?'Remove all messages from your view of this conversation? This does not delete the member account or the other participant’s history.':everyone?'Delete your message for everyone?':'Delete this message for you?'))return;
+ const d={clear,id,session,target};deleting.set(target,d);chatEpoch++;closeDialog();renderMessages();toast(clear?'Clearing conversation…':'Deleting message…');
+ try{
+  const result=await api(clear?'clearChat':'delete',{...(ADMIN?{member:target}:{}),...(clear?{}:{id,everyone})});
+  if(session!==token||!user)return;
+  if(!result)throw Error('Deletion not confirmed.');
+  chatEpoch++;if(member===target){chat=clear?[]:chat.filter(m=>m.id!==id);if(editing&&(clear||editing===id)){editing=null;composeNote();}if(reply&&(clear||reply.id===id)){reply=null;composeNote();}}
+  if(result?.badge)applyMeta(result);
+  deleting.delete(target);if(member===target){renderMessages();saveMemberCache();}
+  if(kind==='deleteChat'&&ADMIN&&member===target&&!$('draft')?.value&&!upload&&![...outbox.values()].some(m=>m.target===target)){
+   member='';chat=[];chatLoaded=false;chatError='';chatSignature='';if($('adminConversation'))$('adminConversation').innerHTML='<div class="chathead"><strong>Select a Member</strong></div><div class="chat-empty">Select a member to view messages.</div>';renderContacts();
+  }
+  toast(clear?'Chat cleared from your view.':'Message deleted.');if(ADMIN)lastMeta=0;nextPoll=0;
+ }catch(e){
+  if(session===token&&user){deleting.delete(target);chatEpoch++;if(member===target)renderMessages();toast('Deletion not confirmed. Messages restored while we check. '+e.message);nextPoll=0;}
+ }finally{if(deleting.get(target)===d)deleting.delete(target);}
+}
+
+function renderMessages(force=false){const el=$('messages');if(!el)return;const rows=visibleMessages();let sig=JSON.stringify([chatLoaded,chatError,rows.map(({request,...m})=>m)]);if(!force&&sig===chatSignature){renderChatStatus();return;}let bottom=force||el.scrollHeight-el.scrollTop-el.clientHeight<90;chatSignature=sig;const side=ADMIN?'support':'member';el.innerHTML=rows.length?rows.map(m=>`<article data-mid="${h(m.id)}" class="bubble ${m.sender===side?'own':''}"><div class="sender">${m.sender===side?'You':m.sender==='support'?'Jacaspam Support':h(overview?.members.find(x=>x.key===member)?.first||'Member')}</div>${m.reply?`<div class="quote">${h(m.reply)}</div>`:''}${h(m.text)}${m.attachment?(m.pending||m.failed?`<small class="attachment">${icon('clip')} ${h(m.attachment.name)}</small>`:`<button class="attachment" data-act="download" data-id="${h(m.attachment.id)}">${icon('clip')} ${h(m.attachment.name)}</button>`):''}<div class="meta">${m.edited?'Edited · ':''}${h(new Date(m.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}))}${m.sender===side?`<span class="check ${m.read?'read':''}" title="${m.failed?'Not confirmed':m.pending?'Sending':m.read?'Read':'Saved'}">${m.failed?'!':m.pending?'✓':'✓✓'}</span>`:''}${m.failed?`<button class="retry" data-act="retrySend" data-id="${h(m.clientId)}">Retry</button>`:m.pending?'':`<button data-act="messageMenu" data-id="${h(m.id)}" aria-label="Message options">${icon('more')}</button>`}</div></article>`).join(''):(deleting.has(member)?'<div class="center muted">Saving deletion…</div>':chatLoaded?'<div class="center muted">No messages yet.</div>':'');renderChatStatus();if(bottom)el.scrollTop=el.scrollHeight;el.onscroll=scheduleRead;scheduleRead();}
 async function sendPending(m){
  const session=token;m.pending=true;m.failed=false;chatEpoch++;renderMessages(true);
  try{let r=await api('send',m.request);if(token!==session||!user)return;chatEpoch++;outbox.delete(m.clientId);
@@ -172,8 +209,8 @@ async function download(id){let a=await api('attachment',{...chatData(),id});let
 async function loadNotifications(){let n=await api('notifications');if(!$('noticeList'))return; $('noticeList').innerHTML=`<h2>${h(t(8))}</h2>${n.length?n.map(x=>`<div class="notice"><p>${h(x.kind)} ${x.read?'':'•'}</p><small>${h(new Date(x.at).toLocaleString())}</small></div>`).join(''):'<p>No notifications.</p>'}<button data-act="readNotifications">Mark all messages as read</button>`;}
 function groupLinkLabel(k){return {website:'Main website',payment:'Stripe payment link',trading:'Trading Class',english:'English Class',computer:'Computer Skills',taxEnglish:'Tax intake — English',taxCreole:'Tax intake — Kreyòl Ayisyen',calendar:'Calendar / Zoom booking',mailingAddress:'Business mailing address',...courseNames}[k]||k;}
 function renderAdmin(){let o=overview||{members:[],settings:{},links:{},count:0,online:0,unread:0},s=o.settings||{};app.innerHTML=`<div class="admin-shell"><header class="admin-header"><div class="row between wrap"><h1>Jacaspam Admin</h1><div class="row"><button data-act="enablePush">Enable Notifications</button><button data-act="testPush">Test Notification</button><button data-act="pushDiagnostic">Notification Diagnostics</button><button data-act="repairPush">Repair Notifications</button><button data-act="password">Change Password</button><button data-act="logout">Sign Out</button></div></div><p>Administrator Dashboard</p><button data-act="refresh">${icon('refresh')} Refresh / Update App</button></header><section class="admin-card"><h2>Application Update Management</h2><label class="inline-check"><input type="checkbox" id="monthly" ${s.monthly?'checked':''}> Automatic monthly refresh</label><p class="muted">Last Thursday of each month at 8:00 AM (New York). Off by default.</p><button data-act="monthly">Save Monthly Setting</button><p id="monthlyStatus" class="muted">Automatic monthly refresh: ${s.monthly?'Enabled':'Disabled'}</p><hr><h3>Schedule a Mandatory Update</h3><div class="date-row"><div><label>Date</label><input type="date" id="updateDate"></div><div><label>Time (New York)</label><input type="time" id="updateTime" value="08:00"></div></div><div class="action-bar"><button data-act="schedule">Schedule Update</button><button data-act="cancelSchedule">Cancel Schedule</button></div><p id="scheduleStatus" class="muted">${s.scheduled>Date.now()?h(s.scheduleLabel):'No future one-time update scheduled.'}</p><hr><h3>Immediate Update</h3><p>Deploy and test the new version before requiring a refresh.</p><button class="primary" data-act="forceUpdate">${icon('refresh')} Force Refresh All Members</button><p id="refreshStatus" class="muted">${s.refresh?'Last required refresh: '+h(new Date(s.refresh).toLocaleString('en-US',{timeZone:'America/New_York'})):'No immediate refresh required.'}</p><button data-act="reloadSettings">Reload Settings</button></section><section class="admin-card"><h2>Send Announcement to All Members</h2><p>Send a private message through Jacaspam Support. Promotional announcements go only to opted-in members.</p><form id="announcementForm"><textarea id="announcement" rows="4" maxlength="4000" placeholder="Write your announcement…" required></textarea><label class="inline-check"><input type="checkbox" id="promo" checked> Promotional announcement</label><button class="primary" type="submit">Send to All Members</button></form></section><section class="stats"><div class="stat">Total Members<strong id="totalCount">${o.count}</strong></div><div class="stat">Unread Messages<strong id="unreadCount">${o.unread}</strong></div><div class="stat">Members Online<strong id="onlineCount">${o.online}</strong></div></section><section class="admin-chat"><aside class="contacts"><div class="section"><h3>Conversations</h3><input id="searchMembers" placeholder="Search name, email or phone…"></div><div id="contactList"></div></aside><div id="adminConversation">${member?chatFrame():`<div class="chathead">${icon('chat')} <strong>Select a Member</strong></div><div class="chat-empty">Select a member to view messages.</div>`}</div></section><section class="admin-card"><h2>Service Management</h2><form id="linksForm"><div class="linksgrid">${Object.entries(o.links||{}).map(([k,v])=>`<div><label>${h(groupLinkLabel(k))}</label>${k==='mailingAddress'?`<textarea data-link="${k}" rows="2" maxlength="500">${h(v)}</textarea>`:`<input type="url" data-link="${k}" value="${h(v)}" placeholder="https://…" maxlength="1000">`}</div>`).join('')}</div><button type="submit" class="primary">Save Service Links</button></form></section>${footer()}</div>`;renderContacts();if(member){chatSignature='';renderMessages(true);}}
-function renderContacts(){let el=$('contactList');if(!el||!overview)return;let query=($('searchMembers')?.value||'').trim().toLowerCase();el.innerHTML=overview.members.filter(m=>[m.first,m.last,m.email,m.phone].join(' ').toLowerCase().includes(query)).sort((a,b)=>b.lastAt-a.lastAt).map(m=>`<button class="contact ${member===m.key?'active':''}" data-act="selectMember" data-id="${h(m.key)}"><div class="avatar">${h((m.first[0]+m.last[0]).toUpperCase())}</div><div class="grow"><strong>${h(m.first+' '+m.last)}</strong><small>${h(m.email)}</small><small>${h(m.lastMessage||'No messages')}</small><span class="${m.online?'online':'offline'}">${m.online?'● Online':'Offline'}</span></div>${m.unread?`<span class="pill">${m.unread}</span>`:''}</button>`).join('')||'<p class="center muted">No members found.</p>';}
-async function adminRefresh(){let o=await api('adminOverview');overview=o;applyBadgeSnapshot(o.badge,o.unread);if($('totalCount')){$('totalCount').textContent=o.count;$('unreadCount').textContent=o.unread;$('onlineCount').textContent=o.online;renderContacts();}return o;}
+function renderContacts(){let el=$('contactList');if(!el||!overview)return;let query=($('searchMembers')?.value||'').trim().toLowerCase();el.innerHTML=overview.members.filter(m=>[m.first,m.last,m.email,m.phone].join(' ').toLowerCase().includes(query)).sort((a,b)=>b.lastAt-a.lastAt).map(m=>`<button class="contact ${member===m.key?'active':''}" data-act="selectMember" data-id="${h(m.key)}"><div class="avatar">${h(((m.first||'?')[0]+(m.last||'')[0]).toUpperCase())}</div><div class="grow"><strong>${h(m.first+' '+m.last)}</strong><small>${h(m.email)}</small><small>${h(m.lastMessage||'No messages')}</small><span class="${m.online?'online':'offline'}">${m.online?'● Online':'Offline'}</span></div>${m.unread?`<span class="pill">${m.unread}</span>`:''}</button>`).join('')||'<p class="center muted">No members found.</p>';}
+async function adminRefresh(){const session=token;let o=await api('adminOverview');if(session!==token||!user)return o;if(!validOverview(o))throw Error('Administrator dashboard response unavailable.');overview=o;applyMeta(o);applyBadgeSnapshot(o.badge,o.unread);if($('totalCount')){$('totalCount').textContent=o.count;$('unreadCount').textContent=o.unread;$('onlineCount').textContent=o.online;renderContacts();}return o;}
 function refreshSettings(s){if($('monthly')){$('monthly').checked=s.monthly;$('monthlyStatus').textContent='Automatic monthly refresh: '+(s.monthly?'Enabled':'Disabled');$('scheduleStatus').textContent=s.scheduled>Date.now()?s.scheduleLabel:'No future one-time update scheduled.';$('refreshStatus').textContent=s.refresh?'Last required refresh: '+new Date(s.refresh).toLocaleString('en-US',{timeZone:'America/New_York'}):'No immediate refresh required.';}}
 function nyTime(date,time){if(!date||!time)throw Error('Choose date and time.');let [y,m,d]=date.split('-').map(Number),[hh,mm]=time.split(':').map(Number),desired=Date.UTC(y,m-1,d,hh,mm),guess=desired;let fmt=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});for(let i=0;i<3;i++){let p=Object.fromEntries(fmt.formatToParts(new Date(guess)).map(x=>[x.type,x.value]));let actual=Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute);guess+=desired-actual;}let p=Object.fromEntries(fmt.formatToParts(new Date(guess)).map(x=>[x.type,x.value]));if(+p.hour!==hh||+p.minute!==mm||+p.day!==d)throw Error('That time does not exist due to daylight saving time.');return guess;}
 function isIOS(){return /iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);}
@@ -181,7 +218,7 @@ function standalone(){return matchMedia('(display-mode: standalone)').matches||n
 function installPrompt(){if(standalone()){toast('Jacaspam is already installed.');return;}dialog(t(25),`<div class="modal-icon">J</div><p>${h(t(26))}</p>${isIOS()?'<img src="iphone-install.gif" alt="Animated guide: Share, Add to Home Screen, Add"><p>Open in Safari, tap Share, select Add to Home Screen, then Add.</p>':installEvent?'':'<p>Open your browser menu and select Install app or Add to Home Screen.</p>'}<button class="primary" data-act="installNow">${h(isIOS()||!installEvent?t(31):t(27))}</button><button data-act="dismissInstall">${h(t(28))}</button>`,'install-top');}
 function pushPrompt(){dialog(t(29),`<div class="modal-icon">${icon('bell')}</div><p>${h(t(30))}</p><button class="primary" data-act="enablePush">${h(t(29))}</button><button data-act="dismissPush">${h(t(28))}</button>`);}
 async function maybePrompts(){
- if(!user||needsHydrate||modal.childElementCount)return;
+ if(!user||needsHydrate||modal.childElementCount||pushEnrollment)return;
  if(!ADMIN&&!standalone()&&!dismissedInstall&&!sessionStorage.getItem('jacaspam-install-dismissed')){installPrompt();return;}
  if(!('Notification' in window)||!('PushManager' in window)||(isIOS()&&!standalone()))return;
  if(Notification.permission==='granted'){try{if(await subscribeExisting())return;pushPrompt();return;}catch(e){console.warn('Notification registration needs attention.');}}
@@ -189,10 +226,36 @@ async function maybePrompts(){
 }
 function fromB64(s){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),x=>x.charCodeAt(0));}
 async function serviceWorker(){if(!('serviceWorker' in navigator))throw Error('This browser does not support notifications.');return Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('App service worker is not ready. Refresh and try again.')),10000))]);}
-async function saveSubscription(sub){const d=sub.toJSON();if(!d.keys?.p256dh||!d.keys?.auth)throw Error('Notification subscription keys are missing.');await api('subscribe',{endpoint:sub.endpoint,p256dh:d.keys.p256dh,auth:d.keys.auth});pushRegistered=sub.endpoint;lastPushSave=Date.now();if(badgeSnapshot){const r=await serviceWorker();r.active?.postMessage({type:'JACASPAM_PUSH_BIND',owner:badgeSnapshot.owner});r.active?.postMessage({type:'JACASPAM_BADGE_SNAPSHOT',...badgeSnapshot});}return true;}
+async function saveSubscription(sub){
+ const session=token;if(!session||!user)throw Error('Please sign in.');if(subscriptionSave?.session===session&&subscriptionSave?.endpoint===sub.endpoint)return subscriptionSave.promise;
+ const task=(async()=>{const d=sub.toJSON();if(!d.keys?.p256dh||!d.keys?.auth)throw Error('Notification subscription keys are missing.');
+ await api('subscribe',{endpoint:sub.endpoint,p256dh:d.keys.p256dh,auth:d.keys.auth});if(session!==token)return false;
+ pushRegistered=sub.endpoint;lastPushSave=Date.now();if(badgeSnapshot){const r=await serviceWorker();if(session!==token)return false;r.active?.postMessage({type:'JACASPAM_PUSH_BIND',owner:badgeSnapshot.owner});r.active?.postMessage({type:'JACASPAM_BADGE_SNAPSHOT',...badgeSnapshot});}return true;})();
+ const record={session,endpoint:sub.endpoint,promise:task};subscriptionSave=record;try{return await task;}finally{if(subscriptionSave===record)subscriptionSave=null;}
+}
 function matchingKey(sub){if(!sub?.options?.applicationServerKey)return true;let a=new Uint8Array(sub.options.applicationServerKey),b=fromB64(vapid);return a.length===b.length&&a.every((x,i)=>x===b[i]);}
-async function subscribeExisting(force=false){if(!vapid||Notification.permission!=='granted')return false;let r=await serviceWorker(),sub=await r.pushManager.getSubscription();if(!sub||!matchingKey(sub))return false;if(!force&&pushRegistered===sub.endpoint&&Date.now()-lastPushSave<300000)return true;return saveSubscription(sub);}
-async function enablePush(){if(isIOS()&&!standalone()){closeDialog();installPrompt();return;}if(!('Notification' in window)||!('PushManager' in window))throw Error('Notifications are not supported in this browser.');if(!vapid)throw Error('Push server keys have not been configured yet.');if(!/^[A-Za-z0-9_-]{87}$/.test(vapid))throw Error('Push public key configuration is invalid.');let permission=await Notification.requestPermission();if(permission!=='granted'){closeDialog();toast('Permission not granted. You can change this in browser settings.');return;}let r=await serviceWorker(),sub=await r.pushManager.getSubscription();if(sub&&!matchingKey(sub)){await api('unsubscribe',{endpoint:sub.endpoint}).catch(()=>{});await sub.unsubscribe();sub=null;}if(!sub)sub=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:fromB64(vapid)});await saveSubscription(sub);closeDialog();toast('Notifications registered. Use Test Notification to verify delivery.');}
+async function subscribeExisting(force=false){if(!vapid||Notification.permission!=='granted'||!user)return false;const session=token;if(pushEnrollment?.session===session)return false;let r=await serviceWorker(),sub=await r.pushManager.getSubscription();if(session!==token||!sub||!matchingKey(sub))return false;if(!force&&pushRegistered===sub.endpoint&&Date.now()-lastPushSave<300000)return true;return saveSubscription(sub);}
+async function enablePush(){
+ if(pushEnrollment?.session===token){toast('Notification registration is already in progress.');return;}
+ if(!user||needsHydrate)throw Error('Connect to Jacaspam before enabling notifications.');
+ if(isIOS()&&!standalone()){closeDialog();installPrompt();return;}
+ if(!('Notification' in window)||!('PushManager' in window))throw Error('Notifications are not supported in this browser.');
+ if(!/^[A-Za-z0-9_-]{87}$/.test(vapid))throw Error('Push server keys are missing or invalid.');
+ const session=token,job={session};pushEnrollment=job;dismissedPush=true;closeDialog();
+ try{
+  // Request permission on the original click, not after awaiting the server.
+  const requested=Notification.permission==='granted'?Promise.resolve('granted'):Notification.requestPermission();
+  toast('Enabling notifications…');const permission=await requested;if(session!==token)return;
+  if(permission!=='granted'){toast('Permission not granted. You can change this in browser settings.');return;}
+  toast('Permission accepted. Registering this device…');
+  let r=await serviceWorker(),sub=await r.pushManager.getSubscription();if(session!==token)return;
+  if(sub&&!matchingKey(sub)){await api('unsubscribe',{endpoint:sub.endpoint}).catch(()=>{});if(session!==token)return;await sub.unsubscribe();sub=null;}
+  if(!sub)sub=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:fromB64(vapid)});
+  if(session!==token)return;
+  if(await saveSubscription(sub)&&session===token)toast('Notifications enabled. Use Test Notification to verify delivery.');
+ }catch(e){if(session===token)toast('Notifications not registered: '+e.message+' Try Repair Notifications.');}
+ finally{if(pushEnrollment===job)pushEnrollment=null;}
+}
 async function testPush(){if(!await subscribeExisting(true))throw Error('Enable Notifications first.');let r=await api('pushTest',{endpoint:pushRegistered}),d=r.delivery||{};if(d.accepted)toast('Test accepted by push service. Check your device notifications.');else if(d.configurationMissing)toast('Server notification keys are missing.');else if(d.expired||d.resubscribe){pushRegistered='';toast('Subscription expired. Disable and enable notifications again.');}else toast('Test not accepted. Check Worker logs and notification keys.');}
 function deliveryText(d){if(!d)return 'No delivery result recorded.';return d.targets===0?'No registered device. Enable notifications on the member phone.':(d.accepted||0)+' accepted · '+(d.failed||0)+' failed · '+Object.entries(d.statuses||{}).map(([k,v])=>k+': '+v).join(', ');}
 async function localPushDiagnostic(){
@@ -226,23 +289,24 @@ async function checkAppUpdate(){
  const r=await navigator.serviceWorker.getRegistration();if(!r)return false;
  await Promise.race([r.update().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,4000))]);
  if(!r.waiting)return false;
- if(outbox.size||$('draft')?.value||upload||editing||reply){toast('Update ready. Finish your message, then refresh.');return false;}
+ if(outbox.size||deleting.size||pushEnrollment||$('draft')?.value||upload||editing||reply){toast('Update ready. Finish your message, then refresh.');return false;}
  const waiting=r.waiting;
  let waitingVersion='';if(typeof MessageChannel!=='undefined')try{waitingVersion=await new Promise(resolve=>{const ch=new MessageChannel(),timer=setTimeout(()=>resolve(''),600);ch.port1.onmessage=e=>{clearTimeout(timer);resolve(e.data?.version||'');};waiting.postMessage({type:'JACASPAM_VERSION'},[ch.port2]);});}catch{}
  const changed=new Promise(resolve=>{const fn=()=>{navigator.serviceWorker.removeEventListener('controllerchange',fn);resolve(true);};navigator.serviceWorker.addEventListener('controllerchange',fn);setTimeout(()=>{navigator.serviceWorker.removeEventListener('controllerchange',fn);resolve(false);},3500);});
  waiting.postMessage('SKIP_WAITING');if(await changed){if(waitingVersion===CONFIG.VERSION)return false;await saveMemberCache();location.reload();return true;}return false;
 }
 async function refreshApp(){
- if(refreshing)return;refreshing=true;const session=token;const b=document.querySelector('[data-act="refresh"]');if(b){b.disabled=true;b.setAttribute('aria-busy','true');}
+ if(refreshing)return;if(deleting.has(member)){toast('Deletion is being saved. Please wait.');return;}refreshing=true;const session=token;const b=document.querySelector('[data-act="refresh"]');if(b){b.disabled=true;b.setAttribute('aria-busy','true');}
  try{
   if(!user||needsHydrate){if(token)await connect();else renderAuth();return;}
   // In-place synchronization preserves chat and draft even if a request fails.
-  if(!ADMIN&&tab==='chat'){
+  if(ADMIN){const o=await adminRefresh();if(session!==token||!user)return;if(member)await loadChat();if(!o?.backendVersion){const m=await api('me');if(session===token)applyMeta(m);}}
+  else if(tab==='chat'){
    let m;try{m=await api('boot');}catch(e){if(!/unknown action|unsupported action|not found/i.test(e.message))throw e;}
    if(m&&chatValid(m.messages)&&session===token){applyMeta(m);chat=m.messages;chatLoaded=true;chatError='';renderMessages();scheduleRead();saveMemberCache();}
    else{await loadChat();const m=await api('me');if(session!==token||!user)return;applyMeta(m);}
-  }else{if(ADMIN&&member)await loadChat();if(session!==token||!user)return;const m=await api('me');if(session!==token||!user)return;applyMeta(m);}
-  if(ADMIN)await adminRefresh();else if(tab==='notifications')await loadNotifications();else if(tab!=='chat'&&tab!=='profile'&&$('content'))$('content').innerHTML=services(tab);
+  }else{if(session!==token||!user)return;const m=await api('me');if(session!==token||!user)return;applyMeta(m);}
+  if(!ADMIN&&tab==='notifications')await loadNotifications();else if(!ADMIN&&tab!=='chat'&&tab!=='profile'&&$('content'))$('content').innerHTML=services(tab);
   lastMeta=Date.now();updatePending=false;await checkAppUpdate();toast('Application refreshed.');
  }catch(e){if(user){toast('Refresh interrupted. Your messages are kept. Try again.');await checkAppUpdate().catch(()=>{});}}
  finally{refreshing=false;if(b){b.disabled=false;b.removeAttribute('aria-busy');}nextPoll=0;}
@@ -256,11 +320,11 @@ async function poll(force=false){
  try{
   if((!ADMIN&&tab==='chat')||(ADMIN&&member))await loadChat();
   if(token!==session||!user)return;
-  if(Date.now()-lastMeta>=(ADMIN&&!member?8000:15000)){
-   lastMeta=Date.now();if(ADMIN){await adminRefresh();const m=await api('me');if(token===session)applyMeta(m);}else {const m=await api('me');if(token!==session||!user)return;applyMeta(m);}
+  if(Date.now()-lastMeta>=(ADMIN&&!member?12000:15000)){
+   lastMeta=Date.now();if(ADMIN){const o=await adminRefresh();if(!o?.backendVersion){const m=await api('me');if(token===session)applyMeta(m);}}else {const m=await api('me');if(token!==session||!user)return;applyMeta(m);}
   }
-  if(updatePending&&!outbox.size&&!$('draft')?.value&&!upload&&!editing&&!reply){updatePending=false;await checkAppUpdate();}
-  nextPoll=Date.now()+2500;
+  if(updatePending&&!outbox.size&&!deleting.size&&!pushEnrollment&&!$('draft')?.value&&!upload&&!editing&&!reply){updatePending=false;await checkAppUpdate();}
+  nextPoll=Date.now()+3500;
  }catch(e){nextPoll=Date.now()+5000;if(user)console.warn('Chat sync will retry.');}finally{pollBusy=false;}
 }
 setInterval(poll,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!resetToken&&token&&(needsHydrate||!user||!document.querySelector('.shell,.admin-shell')))connect();else poll(true);scheduleRead();if(user&&'Notification' in window&&Notification.permission==='granted')subscribeExisting().catch(()=>{});}});window.addEventListener('online',()=>{if(!resetToken&&token&&(needsHydrate||!user||!document.querySelector('.shell,.admin-shell')))connect();else poll(true);scheduleRead();});
@@ -277,15 +341,15 @@ case 'chatMenu':chatMenu();break;
 case 'reply':if(m){reply=m;editing=null;closeDialog();composeNote();$('draft')?.focus();}break;
 case 'copy':if(m){await navigator.clipboard.writeText(m.text);closeDialog();toast('Copied.');}break;
 case 'edit':if(m){editing=m.id;reply=null;upload=null;closeDialog();$('draft').value=m.text;composeNote();$('draft').focus();}break;
-case 'delete':case 'deleteEveryone':if(!confirm(a==='deleteEveryone'?'Delete your message for everyone?':'Delete this message for you?'))return;await api('delete',{...chatData(),id,everyone:a==='deleteEveryone'});closeDialog();await loadChat();break;
-case 'clearChat':case 'deleteChat':if(!confirm('Remove all messages from your view of this conversation? This does not delete the member account or the other participant’s history.'))return;await api('clearChat',chatData());for(const [k,m] of outbox)if(m.target===member)outbox.delete(k);closeDialog();clearCompose();await loadChat();if(a==='deleteChat'&&ADMIN){member='';chat=[];chatLoaded=false;chatError='';chatSignature='';$('adminConversation').innerHTML='<div class="chat-empty">Select a member to view messages.</div>';await adminRefresh();}toast('Chat cleared from your view.');break;
+case 'delete':case 'deleteEveryone':case 'clearChat':case 'deleteChat':await beginDelete(a,id);break;
 case 'cancelCompose':clearCompose();break;
 case 'upload':if(editing){toast('Finish editing before uploading a file.');return;}$('uploadFile').click();break;
 case 'download':await download(id);break;
 case 'selectMember':if(member===id)return;chatEpoch++;if(($('draft')?.value||upload)&&!confirm('Discard the unsent message?'))return;member=id;chat=[];chatLoaded=false;chatError='';chatSignature='';reply=null;editing=null;upload=null;$('adminConversation').innerHTML=chatFrame();renderContacts();await loadChat();break;
 case 'forgotPassword':renderForgot();break;
 case 'backLogin':resetToken='';reg=false;if(token){renderLoading();await connect();}else renderAuth();break;
-case 'retryConnection':renderLoading();await connect();break;
+case 'retryConnection':if(!hydrating){renderLoading('Retrying the server connection…');await connect();}break;
+case 'freshLogin':{if(token)api('logout').catch(()=>{});clearSession();reg=false;renderAuth();break;}
 case 'refresh':await refreshApp();break;
 case 'reloadSettings':refreshSettings((await adminRefresh()).settings);toast('Settings loaded.');break;
 case 'monthly':refreshSettings(await api('saveUpdate',{mode:'monthly',enabled:$('monthly').checked}));toast('Monthly setting saved.');break;
@@ -310,7 +374,7 @@ case 'logout':if(confirm('Sign out of Jacaspam?')){await disablePush().catch(()=
 case 'closeAccount':if(confirm('Close your account? You will no longer be able to sign in. Records may be retained for administration and legal obligations.')){await disablePush().catch(()=>{});await api('closeAccount');clearSession();renderAuth();toast('Account closed.');}break;
 }}
 // Delegated handlers; all user text is escaped before inserting it into markup.
-document.addEventListener('click',async e=>{let b=e.target.closest('[data-act]');if(!b||b.disabled||actionBusy)return;actionBusy=true;chatEpoch++;try{await action(b);}catch(err){toast(err.message);}finally{actionBusy=false;}});
+document.addEventListener('click',async e=>{let b=e.target.closest('[data-act]');if(!b||b.disabled||actionBusy)return;const fast=['enablePush','delete','deleteEveryone','clearChat','deleteChat','freshLogin','retryConnection'].includes(b.dataset.act);if(fast){action(b).catch(err=>toast(err.message));return;}actionBusy=true;chatEpoch++;try{await action(b);}catch(err){toast(err.message);}finally{actionBusy=false;}});
 document.addEventListener('input',e=>{if(e.target.id==='searchMembers')renderContacts();});
 document.addEventListener('change',async e=>{try{if(e.target.id==='language'){lang=e.target.value;localStorage.setItem('jacaspam-language',lang);if(user){let draft=$('draft')?.value||'';user=await api('profile',{...user,language:lang});renderMember();if($('draft'))$('draft').value=draft;composeNote();}else renderAuth();}if(e.target.id==='uploadFile'&&e.target.files[0]){upload=await fileData(e.target.files[0]);composeNote();}}catch(err){toast(err.message);}});
 document.addEventListener('submit',async e=>{e.preventDefault();if(actionBusy)return;actionBusy=true;chatEpoch++;let form=e.target,b=form.querySelector('button[type="submit"]'),originalLabel=b?.textContent;if(b){b.disabled=true;if(['authForm','forgotForm','resetForm'].includes(form.id)){b.textContent=form.id==='authForm'?(reg?'Creating account…':'Signing in…'):form.id==='forgotForm'?'Sending…':'Saving…';b.setAttribute('aria-busy','true');}}if(form.id==='authForm'&&$('authError'))$('authError').textContent='';try{switch(form.id){
@@ -324,4 +388,4 @@ case 'linksForm':{let links=Object.fromEntries([...form.querySelectorAll('[data-
 case 'passwordForm':await api('changePassword',{currentPassword:$('currentPassword').value,newPassword:$('newPassword').value});closeDialog();toast('Password changed. Other sessions signed out.');break;
 }}catch(err){if(form.id==='authForm'&&$('authError'))$('authError').textContent=err.message;else if((form.id==='forgotForm'||form.id==='resetForm')&&$('resetStatus'))$('resetStatus').textContent=err.message;else toast(err.message);}finally{actionBusy=false;if(b){b.disabled=false;b.removeAttribute('aria-busy');if(originalLabel)b.textContent=originalLabel;}}});
 if(!ADMIN&&typeof location.hash==='string'&&/^#reset=[a-f0-9]{64}$/.test(location.hash)){resetToken=location.hash.slice(7);history.replaceState(null,'',location.pathname+location.search);renderReset();}
-else if(token){(async()=>{if(!ADMIN)await loadMemberCache();await connect();})();}else renderAuth();
+else if(token){renderLoading();(async()=>{if(!ADMIN)await loadMemberCache();checkAppUpdate().catch(()=>{});await connect();})();}else renderAuth();

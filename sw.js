@@ -1,9 +1,9 @@
-// Jacaspam 1.2.1 — cached public shell, owner-bound push state and device diagnostics.
-const CACHE='jacaspam-shell-v1.2.1',V='1.2.1';
+// Jacaspam 1.2.2 — cached public shell, owner-bound push state and device diagnostics.
+const CACHE='jacaspam-shell-v1.2.2',V='1.2.2';
 const SHELL=['index.html','Admin.html','styles.css?v='+V,'app.js?v='+V,'config.js?v='+V,'manifest.webmanifest','icon-192.png','icon-512.png','iphone-install.gif'];
 const here=s=>new URL(s,self.registration.scope).href,shellURLs=new Set(SHELL.map(here));
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(s=>new Request(here(s),{cache:'reload'}))))));
-self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('jacaspam-shell-')&&k!==CACHE&&k!=='jacaspam-shell-v1.2.0'&&k!=='jacaspam-shell-v1.1.2')await caches.delete(k);await self.clients.claim();})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('jacaspam-shell-')&&k!==CACHE&&k!=='jacaspam-shell-v1.2.1'&&k!=='jacaspam-shell-v1.1.2')await caches.delete(k);await self.clients.claim();})()));
 self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(req.method!=='GET'||url.origin!==new URL(self.registration.scope).origin||!url.href.startsWith(self.registration.scope))return;

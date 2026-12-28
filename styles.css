@@ -49,3 +49,11 @@
 .auth-modern .footer{margin:18px 0 0;color:#55706a}
 @media(max-width:450px){.auth-shell{padding:16px 13px;place-items:start center}.auth-modern{margin-top:clamp(0px,5vh,32px)}.auth-modern .auth-card{border-radius:17px}.auth-brand{padding:20px 19px}.auth-logo-row strong{font-size:22px}.auth-brand select{max-width:112px}.auth-modern .auth-content{padding:23px 19px}.auth-heading{margin-bottom:20px}.auth-heading h2{font-size:25px}.auth-switch{margin-top:20px;padding-top:17px}}
 @media(max-width:340px){.auth-name-grid{grid-template-columns:1fr;gap:12px}.auth-brand{flex-wrap:wrap}}
+
+/* Responsive session restore and recovery. Avoid a blank header or blocking spinner. */
+.connection-panel .auth-heading{margin-bottom:20px}
+.connection-panel .auth-heading p{overflow-wrap:anywhere}
+.connection-progress{height:4px;border-radius:4px;background:#e3eeea;overflow:hidden;margin:22px 0}
+.connection-progress span{display:block;height:100%;width:35%;background:#008477;border-radius:4px;animation:connection-track 1.4s ease-in-out infinite alternate}
+@keyframes connection-track{from{transform:translateX(0)}to{transform:translateX(180%)}}
+@media(prefers-reduced-motion:reduce){.connection-progress span{animation:none;width:100%}}
