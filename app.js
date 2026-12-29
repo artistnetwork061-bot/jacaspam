@@ -73,7 +73,7 @@ function applyBadgeSnapshot(b,fallback){if(validBadge(b)){if(badgeSnapshot?.owne
  else if(!badgeSnapshot&&badgeCount(fallback)!==null){notificationCount=fallback;updateDeviceBadge(fallback);}}
 async function clearDeviceNotifications(clear=true){try{const r=await navigator.serviceWorker?.getRegistration();if(r)for(const n of await r.getNotifications())if(n.tag?.startsWith('jacaspam-'))n.close();}catch{}if(clear){const previousOwner=badgeSnapshot?.owner;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner});updateDeviceBadge(0);}}
 function clearSession(){academyReset();const previousOwner=badgeSnapshot?.owner;eraseMemberCache();clearTimeout(readTimer);needsHydrate=true;token='';user=null;storage.removeItem(KEY);reply=null;editing=null;upload=null;chat=[];chatSignature='';member='';overview=null;chatEpoch++;outbox.clear();deleting.clear();pushEnrollment=null;subscriptionSave=null;pushRegistered='';lastMeta=0;chatLoaded=false;chatError='';legacyChat=false;updateMark=null;notificationCount=0;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner},'');updateDeviceBadge(0);modal.replaceChildren();}
-const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.4')}</div>`;
+const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.3')}</div>`;
 const langSelect=()=>`<select id="language" aria-label="Language">${Object.entries(langNames).map(([k,v])=>`<option value="${k}" ${lang===k?'selected':''}>${v}</option>`).join('')}</select>`;
 // A consistent, compact login, registration and recovery experience.
 const authText={
@@ -151,12 +151,11 @@ const academyIs=c=>Object.prototype.hasOwnProperty.call(ACADEMY,c);
 const academyName=c=>academyIs(c)?t(ACADEMY[c].index):'Class';
 function academyReadCart(){try{return new Set(JSON.parse(sessionStorage.getItem('jacaspam-academy-cart')||'[]').filter(academyIs));}catch{return new Set();}}
 function academySaveCart(){try{sessionStorage.setItem('jacaspam-academy-cart',JSON.stringify([...academyCart]));}catch{}}
-const academyRenewals=new Map();
 let academyCart=academyReadCart(),academyState=null,academyAdminCourse='trading',academyAdminState=null,academyMountId=0,academyPlayer=null,academyAdminMountId=0;
 const academyReturn=(()=>{try{const u=new URL(location.href),c=u.searchParams.get('academy');if(!ADMIN&&academyIs(c)){u.searchParams.delete('academy');history.replaceState(null,'',u.pathname+u.search+u.hash);return c;}}catch{}return '';})();
 let academyReturnPending=academyReturn;
-function academyReset(){academyRenewals.clear();academyCart.clear();academySaveCart();academyState=null;academyAdminState=null;academyPlayer=null;academyMountId++;academyAdminMountId++;}
-function academyShell(c){return '<section class="academy" id="academyArea"><div class="academy-title">'+icon(c==='payment'?'card':ACADEMY[c].icon)+'<h2>'+h(c==='payment'?t(3):academyName(c))+'</h2></div>'+academyCover(c)+'<div id="academyBody" class="academy-body">'+(c==='payment'?'':'<div class="academy-card"><h3>'+h(academyName(c))+'</h3><p>'+h(ACADEMY[c].intro)+'</p><p class="muted" role="status">Checking membership…</p></div>')+'</div></section>';}
+function academyReset(){academyCart.clear();academySaveCart();academyState=null;academyAdminState=null;academyPlayer=null;academyMountId++;academyAdminMountId++;}
+function academyShell(c){return '<section class="academy" id="academyArea"><div class="academy-title">'+icon(c==='payment'?'card':ACADEMY[c].icon)+'<h2>'+h(c==='payment'?t(3):academyName(c))+'</h2></div>'+academyCover(c)+'<div id="academyBody" class="academy-body"><p class="muted" role="status">Checking membership…</p></div></section>';}
 function academyDate(x){return x?new Date(x).toLocaleString('en-US',{timeZone:'America/New_York',dateStyle:'medium',timeStyle:'short'})+' ET':'';}
 function academyBadge(s){return s.active?(s.canceling?'Renewal canceled':'Active membership'):s.state==='open'?'Checkout started':s.state==='pending'||s.state==='incomplete'||s.state==='past_due'?'Payment pending':'Not subscribed';}
 function academyBanner(s){return s.mode==='test'?'<div class="academy-notice">Stripe test mode — no real payment.</div>':'';}
@@ -166,43 +165,9 @@ function academyPaywall(c,s){
  (!s.ready?'<p class="academy-notice">Enrollment is not open yet. Please check back.</p>':waiting?'<p class="academy-notice">Your subscription needs attention. '+h(s.state.replace(/_/g,' '))+'.</p><button data-act="academyPortal" data-course="'+c+'">Manage Billing</button>': '<button class="primary academy-wide" data-act="academyAdd" data-course="'+c+'">'+(academyCart.has(c)?'View Cart':s.state==='open'?'Resume Checkout — $65/month':'Subscribe — $65/month')+'</button>')+
  '<button class="academy-link" data-act="academyReload">Refresh membership</button><p class="academy-account-note">Use your existing Jacaspam account to access this class after payment.</p></div>';
 }
-function academyMembership(c,s,pending='',uncertain=false){
- const blocked=!!pending||uncertain;
- const badge=pending?'Updating renewal…':uncertain?'Status not confirmed':academyBadge(s);
- const label=pending?(pending==='academyCancel'?'Canceling renewal…':'Resuming renewal…'):(s.canceling?'Resume Renewal':'Cancel Renewal');
- return '<div class="row between wrap"><strong>'+h(academyName(c))+'</strong><span class="academy-pill" role="status">'+h(badge)+'</span></div><p class="muted">'+(s.canceling?'Access ends: ':'Current paid period ends: ')+h(academyDate(s.until))+'</p><div class="action-bar"><button data-act="'+(s.canceling?'academyResume':'academyCancel')+'" data-course="'+c+'"'+(blocked?' disabled':'')+(pending?' aria-busy="true"':'')+'>'+h(label)+'</button><button data-act="academyPortal" data-course="'+c+'"'+(pending?' disabled':'')+'>Manage Billing</button></div>'+(pending?'<p class="academy-renew-status muted" role="status">Waiting for Stripe confirmation…</p>':uncertain?'<p class="academy-renew-status" role="status">Stripe has not confirmed the change. Check your membership before trying again.</p><button data-act="academyReload">Refresh membership</button>':'');
-}
-async function academyRenewal(a,c){
- if(!academyIs(c)||tab!==c||academyRenewals.has(c))return;
- const old=academyState?.membership,card=$('academyMembershipCard'),session=token,generation=academyMountId;
- if(!card||!old?.active||old.until<=Date.now())return;
- const desired=a==='academyCancel';if(!!old.canceling===desired)return;
- if(!confirm(desired?'Stop future renewals for this class? You keep access through your paid period.':'Resume renewal at your existing subscription rate for this class?'))return;
- const job={session};academyRenewals.set(c,job);
- const visible=()=>token===session&&tab===c&&academyMountId===generation&&$('academyMembershipCard')===card;
- card.innerHTML=academyMembership(c,old,a);
- const valid=s=>s?.ready===true&&typeof s.active==='boolean'&&typeof s.canceling==='boolean'&&s.mode===old.mode&&typeof s.state==='string'&&Number.isFinite(s.until);
- job.promise=(async()=>{
-  let result=null;
-  try{const updated=await api(a,{course:c});if(valid(updated)&&updated.canceling===desired)result=updated;}catch{}
-  // A timeout may still have changed Stripe. Reconcile rather than guessing or sending a duplicate mutation.
-  if(!result&&token===session){try{const checked=await api('academyStatus',{course:c});if(valid(checked))result=checked;}catch{}}
-  return result;
- })();
- let result;try{result=await job.promise;}finally{if(academyRenewals.get(c)===job)academyRenewals.delete(c);}
- if(!visible())return;
- if(!result){card.innerHTML=academyMembership(c,old,'',true);toast('Renewal change not confirmed. Refresh membership.');return;}
- if(!result.active||result.until<=Date.now()){
-  academyState={membership:result,lessons:[],live:null};academyPlayer=null;
-  const body=$('academyBody');if(body)body.innerHTML=academyPaywall(c,result);toast('Membership status changed. Check your billing.');return;
- }
- academyState={...academyState,membership:result};
- card.innerHTML=academyMembership(c,result);
- toast(result.canceling===desired?(desired?'Renewal canceled. You keep access through your paid period.':'Renewal resumed.'):'Renewal was not changed. You may retry.');
-}
 function academyActive(c,x){
  const s=x.membership,lessons=x.lessons||[],count=lessons.filter(l=>l.complete).length,live=x.live;
- const membership=academyBanner(s)+'<div class="academy-card" id="academyMembershipCard">'+academyMembership(c,s)+'</div>';
+ const membership=academyBanner(s)+'<div class="academy-card"><div class="row between wrap"><strong>'+h(academyName(c))+'</strong><span class="academy-pill">'+h(academyBadge(s))+'</span></div><p class="muted">'+(s.canceling?'Access ends: ':'Current paid period ends: ')+h(academyDate(s.until))+'</p><div class="action-bar"><button data-act="'+(s.canceling?'academyResume':'academyCancel')+'" data-course="'+c+'">'+(s.canceling?'Resume Renewal':'Cancel Renewal')+'</button><button data-act="academyPortal" data-course="'+c+'">Manage Billing</button></div></div>';
  if(c==='computer'){
   const bookings=x.bookings||[],pending=bookings.some(b=>b.status==='requested'||b.status==='confirmed'&&b.when+7200000>Date.now());
   return membership+'<div class="academy-card"><h3>Book an Appointment</h3><p>Private one-on-one live instruction.</p>'+ (pending?'<p class="muted">You have a pending or upcoming appointment. See the status below.</p>':'<form id="academyBookingForm" data-course="computer"><label for="acTopic">What would you like to learn?</label><input id="acTopic" maxlength="250" required placeholder="e.g. Excel formulas"><div class="date-row"><div><label for="acBookDate">Preferred date (ET)</label><input type="date" id="acBookDate" required></div><div><label for="acBookTime">Preferred time (ET)</label><input type="time" id="acBookTime" required></div></div><button type="submit" class="primary academy-wide">Request Appointment</button><p class="muted">Your instructor will confirm the date and time. One pending or upcoming appointment at a time.</p></form>')+'</div><div class="academy-card"><div class="row between"><h3>My Appointments</h3><button data-act="academyReload">Refresh</button></div>'+ (bookings.length?bookings.map(b=>'<div class="academy-booking"><div class="row between wrap"><strong>'+h(b.topic)+'</strong><span class="academy-pill">'+h(b.status[0].toUpperCase()+b.status.slice(1))+'</span></div><p>'+h(academyDate(b.when||b.preferred))+'</p>'+(b.note?'<p class="muted">'+h(b.note)+'</p>':'')+(b.url?'<button class="primary" data-act="academyJoinBooking" data-id="'+h(b.id)+'" data-course="computer">Join Private Class</button>':'')+(['requested','confirmed'].includes(b.status)&&(!b.when||b.when>Date.now())?'<button data-act="academyCancelBooking" data-course="computer" data-id="'+h(b.id)+'">Cancel appointment</button>':'')+'</div>').join(''):'<p class="muted">No appointments yet.</p>')+'</div>';
@@ -219,7 +184,7 @@ async function academyMount(){
  const c=tab,el=$('academyBody');if(!el)return;const generation=++academyMountId,session=token;
  academyPlayer=null;academyState=null;
  if(c==='payment'){el.innerHTML=academyPayment();return;}
- try{const pending=academyRenewals.get(c);if(pending?.session===session)await pending.promise;if(token!==session||generation!==academyMountId||tab!==c||$('academyBody')!==el)return;const x=await api('academyContent',{course:c});if(generation!==academyMountId||token!==session||tab!==c||$('academyBody')!==el)return;academyState=x;if(x.membership.active){academyCart.delete(c);academySaveCart();}el.innerHTML=x.membership.active?academyActive(c,x):academyPaywall(c,x.membership);}
+ try{const x=await api('academyContent',{course:c});if(generation!==academyMountId||token!==session||tab!==c||$('academyBody')!==el)return;academyState=x;if(x.membership.active){academyCart.delete(c);academySaveCart();}el.innerHTML=x.membership.active?academyActive(c,x):academyPaywall(c,x.membership);}
  catch(e){if(generation===academyMountId&&token===session&&$('academyBody')===el)el.innerHTML='<div class="academy-card"><p role="status">'+h(e.message)+'</p><button data-act="academyReload">Retry membership</button></div>';}
 }
 async function academyPlay(c,id){
@@ -255,7 +220,8 @@ async function academyAction(a,b){
   case 'academyAdd':if(!academyIs(c))break;academyCart.add(c);academySaveCart();tab='payment';renderMember();break;
   case 'academyRemoveCart':academyCart.delete(c);academySaveCart();await academyMount();break;
   case 'academyCheckout':{b.disabled=true;try{const r=await api('academyCheckout',{course:c,expectedAmount:6500});location.assign(r.url);}finally{b.disabled=false;}break;}
-  case 'academyCancel':case 'academyResume':await academyRenewal(a,c);break;
+  case 'academyCancel':if(confirm('Stop future renewals for this class? You keep access through your paid period.')){await api('academyCancel',{course:c});await academyMount();}break;
+  case 'academyResume':if(confirm('Resume renewal at your existing subscription rate for this class?')){await api('academyResume',{course:c});await academyMount();}break;
   case 'academyPortal':{const r=await api('academyPortal',{course:c});location.assign(r.url);break;}
   case 'academyPlay':await academyPlay(c,id);break;
   case 'academyCloseLesson':$('academyPlayer').innerHTML='';academyPlayer=null;break;
@@ -520,7 +486,7 @@ case 'logout':if(confirm('Sign out of Jacaspam?')){await disablePush().catch(()=
 case 'closeAccount':if(confirm('Close your account? You will no longer be able to sign in. Records may be retained for administration and legal obligations.')){await disablePush().catch(()=>{});await api('closeAccount');clearSession();renderAuth();toast('Account closed.');}break;
 }}
 // Delegated handlers; all user text is escaped before inserting it into markup.
-document.addEventListener('click',async e=>{let b=e.target.closest('[data-act]');if(!b||b.disabled||actionBusy)return;const fast=['enablePush','delete','deleteEveryone','clearChat','deleteChat','freshLogin','retryConnection','academyCancel','academyResume'].includes(b.dataset.act);if(fast){action(b).catch(err=>toast(err.message));return;}actionBusy=true;chatEpoch++;try{await action(b);}catch(err){toast(err.message);}finally{actionBusy=false;}});
+document.addEventListener('click',async e=>{let b=e.target.closest('[data-act]');if(!b||b.disabled||actionBusy)return;const fast=['enablePush','delete','deleteEveryone','clearChat','deleteChat','freshLogin','retryConnection'].includes(b.dataset.act);if(fast){action(b).catch(err=>toast(err.message));return;}actionBusy=true;chatEpoch++;try{await action(b);}catch(err){toast(err.message);}finally{actionBusy=false;}});
 document.addEventListener('input',e=>{if(e.target.id==='searchMembers')renderContacts();});
 document.addEventListener('change',async e=>{try{if(e.target.id==='language'){lang=e.target.value;localStorage.setItem('jacaspam-language',lang);if(user){let draft=$('draft')?.value||'';user=await api('profile',{...user,language:lang});renderMember();if($('draft'))$('draft').value=draft;composeNote();}else renderAuth();}if(e.target.id==='uploadFile'&&e.target.files[0]){upload=await fileData(e.target.files[0]);composeNote();}}catch(err){toast(err.message);}});
 document.addEventListener('submit',async e=>{e.preventDefault();if(actionBusy)return;actionBusy=true;chatEpoch++;let form=e.target,b=form.querySelector('button[type="submit"]'),originalLabel=b?.textContent;if(b){b.disabled=true;if(['authForm','forgotForm','resetForm'].includes(form.id)){b.textContent=form.id==='authForm'?(reg?'Creating account…':'Signing in…'):form.id==='forgotForm'?'Sending…':'Saving…';b.setAttribute('aria-busy','true');}}if(form.id==='authForm'&&$('authError'))$('authError').textContent='';try{switch(form.id.startsWith('academyReviewForm-')?'academyReviewForm':form.id){
