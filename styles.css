@@ -83,15 +83,3 @@
 @media(max-width:760px){.academy>.academy-cover{width:calc(100% - 20px);margin:10px 10px 0}.academy-course-card h3{font-size:19px}.academy-cover{max-height:250px}}
 
 .academy-renew-status{font-size:13px;margin:10px 0 0;line-height:1.45}.academy-card button[aria-busy="true"]{opacity:.8;cursor:wait}.academy-card button:disabled{cursor:not-allowed}
-
-/* Dedicated classroom navigation */
-.classroom{display:grid;gap:14px;min-width:0}
-.classroom-nav{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:5px;background:#fff;border:1px solid #dce7e2;border-radius:12px;padding:6px;position:sticky;top:0;z-index:3}
-.classroom-nav button{border:0;background:transparent;color:#38635b;border-radius:8px;min-width:0;padding:12px 4px;font-size:13px;line-height:1.2;font-weight:700}
-.classroom-nav button.selected{background:#dceddf;color:#075b56;box-shadow:inset 0 -2px #07847a}
-.classroom-welcome{background:linear-gradient(120deg,#fff,#eef8f2);border-color:#d9e9df}
-.classroom-next{font-size:12px;color:#327465;font-weight:700;margin:18px 0 6px!important;text-transform:uppercase;letter-spacing:.05em}
-.classroom .academy-lesson{width:100%;margin-top:8px;text-align:left}
-.classroom .academy-reader .academy-notes{line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
-.academy-test-setup{border-color:#a9d4c6;background:#f7fcf9;margin:12px 0}
-.classroom .academy-live button{margin-top:8px}
