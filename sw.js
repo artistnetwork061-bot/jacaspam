@@ -1,10 +1,10 @@
-// Jacaspam 1.3.2 — cached public shell, owner-bound push state and device diagnostics.
-const CACHE='jacaspam-shell-v1.3.2',V='1.3.2';
+// Jacaspam 1.3.3 — cached public shell, owner-bound push state and device diagnostics.
+const CACHE='jacaspam-shell-v1.3.3',V='1.3.3';
 const SHELL=['index.html','Admin.html','styles.css?v='+V,'app.js?v='+V,'config.js?v='+V,'manifest.webmanifest','icon-192.png','icon-512.png','iphone-install.gif'];
 const here=s=>new URL(s,self.registration.scope).href,shellURLs=new Set(SHELL.map(here));
 const covers=new Set(['trading','computer','english','tax','hha','pca','cpr','payment'].map(c=>here('cover-'+c+'.webp')));
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(s=>new Request(here(s),{cache:'reload'}))))));
-self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('jacaspam-shell-')&&k!==CACHE&&k!=='jacaspam-shell-v1.3.1'&&k!=='jacaspam-shell-v1.2.2'&&k!=='jacaspam-shell-v1.1.2')await caches.delete(k);await self.clients.claim();})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('jacaspam-shell-')&&k!==CACHE&&k!=='jacaspam-shell-v1.3.2'&&k!=='jacaspam-shell-v1.3.1'&&k!=='jacaspam-shell-v1.2.2'&&k!=='jacaspam-shell-v1.1.2')await caches.delete(k);await self.clients.claim();})()));
 self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(req.method!=='GET'||url.origin!==new URL(self.registration.scope).origin||!url.href.startsWith(self.registration.scope))return;
