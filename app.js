@@ -74,7 +74,7 @@ function applyBadgeSnapshot(b,fallback){if(validBadge(b)){if(badgeSnapshot?.owne
  else if(!badgeSnapshot&&badgeCount(fallback)!==null){notificationCount=fallback;updateDeviceBadge(fallback);}}
 async function clearDeviceNotifications(clear=true){try{const r=await navigator.serviceWorker?.getRegistration();if(r)for(const n of await r.getNotifications())if(n.tag?.startsWith('jacaspam-'))n.close();}catch{}if(clear){const previousOwner=badgeSnapshot?.owner;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner});updateDeviceBadge(0);}}
 function clearSession(){academyReset();const previousOwner=badgeSnapshot?.owner;eraseMemberCache();clearTimeout(readTimer);needsHydrate=true;token='';user=null;storage.removeItem(KEY);reply=null;editing=null;upload=null;chat=[];chatSignature='';member='';overview=null;chatEpoch++;outbox.clear();deleting.clear();pushEnrollment=null;subscriptionSave=null;pushRegistered='';lastMeta=0;chatLoaded=false;chatError='';legacyChat=false;updateMark=null;confirmedMark=0;updatePending=false;if(!ADMIN)localStorage.removeItem('jacaspam-update-marker');notificationCount=0;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner},'');updateDeviceBadge(0);modal.replaceChildren();}
-const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.9')}</div>`;
+const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.10')}</div>`;
 const langSelect=()=>`<select id="language" aria-label="Language">${Object.entries(langNames).map(([k,v])=>`<option value="${k}" ${lang===k?'selected':''}>${v}</option>`).join('')}</select>`;
 // A consistent, compact login, registration and recovery experience.
 const authText={
@@ -271,17 +271,33 @@ async function academyPlay(c,id){
  '<button class="primary academy-wide" data-act="academyComplete" data-course="'+c+'" data-id="'+h(id)+'" '+(l.complete?'disabled':'')+'>'+(l.complete?'Completed':'Mark lesson complete')+'</button></article>';
  el.scrollIntoView?.({behavior:'smooth',block:'start'});
 }
-function academyAdminShell(){return '<section class="admin-card"><div class="row between wrap"><h2>Class Management</h2><div class="action-bar">'+Object.keys(ACADEMY).map(c=>'<button data-act="academyAdminOpen" data-course="'+c+'">'+h(ACADEMY[c].name)+'</button>').join('')+'</div></div><div id="academyAdminBody"><p class="muted">Manage scheduled live classes and student access.</p></div></section>';}
-async function academyAdminLoad(c){
- const el=$('academyAdminBody'),gen=++academyAdminMountId,session=token;if(!el)return;academyAdminCourse=c;el.innerHTML='<p role="status">Opening '+h(ACADEMY[c].name)+'…</p>';
- try{const x=await api('academyAdmin',{course:c});if(gen!==academyAdminMountId||token!==session||$('academyAdminBody')!==el)return;academyAdminState=x;academyAdminRender();}
- catch(e){if(gen===academyAdminMountId&&$('academyAdminBody')===el)el.innerHTML='<p role="status">'+h(e.message)+'</p><button data-act="academyAdminOpen" data-course="'+c+'">Retry</button>';}
+// Class management belongs to the main admin, with one independently scoped menu per class.
+const academyAdminRequests=new Map();
+function academyAdminShell(){
+ const routes=Object.keys(ACADEMY).filter(c=>c==='trading'||c==='computer');
+ const pending=Object.keys(UPCOMING);
+ return '<section class="admin-card"><h2>Class Management</h2><div class="academy-admin-menus">'+[...routes,...pending].map(c=>{
+  const active=routes.includes(c),name=(ACADEMY[c]||UPCOMING[c]).name,base=JACASPAM_CLASSROOM+'/'+c;
+  return '<details class="academy-admin-menu"><summary><strong>'+h(name)+'</strong><span class="class-menu-label">'+(active?'Live classes':'Coming soon')+'</span></summary><div class="class-menu-content">'+(active?
+   '<div class="class-menu-actions"><a href="'+base+'?view=host" target="_blank" rel="noopener">Instructor studio &amp; schedule</a><a href="'+base+'?view=student" target="_blank" rel="noopener">Student schedule</a><button data-act="academyAdminOpen" data-course="'+c+'">Enrollment &amp; payment status</button></div><div id="academyAdminBody-'+c+'" class="class-menu-status"></div>':
+   '<p class="muted">Not connected to class management yet.</p>')+'</div></details>';
+ }).join('')+'</div></section>';
 }
-function academyAdminRender(edit=null){
- const el=$('academyAdminBody'),x=academyAdminState,c=academyAdminCourse;if(!el||!x)return;
- const mode=x.accessPolicy?.mode, label=mode==='free'?'Free':mode==='paid'?'Paid — $65/month':mode==='test'?'Stripe test — selected member only':'Unavailable';
- el.innerHTML='<div class="academy-card"><h3>'+h(ACADEMY[c].name)+' — Instructor Studio</h3><p>Manage the live schedule, start classes, control screen sharing and view attendance.</p><p><strong>Student access: '+h(label)+'</strong></p><p class="muted">'+(x.billingReady?'Live billing configured.':'Live Stripe billing is not configured. Free access works without payment.')+'</p><p>Change enrollment in the instructor studio.</p><a class="primary academy-wide" href="'+JACASPAM_CLASSROOM+'/?view=host'+(c==='computer'?'&course=computer':'')+'" target="_blank" rel="noopener">Open instructor studio</a><p class="muted">Sign in with your authorized owner account. Changes to published classes appear in the student schedule.</p>'+
- (c==='computer'?'<hr><h3>Stripe payment testing</h3><p>'+ (x.testBillingReady?'Stripe test billing configured.':'Stripe test billing is not configured.')+'</p><p>'+ (x.testEmail?'Designated test member: '+h(x.testEmail):'No designated test member configured.')+'</p><p class="muted">Use Stripe test enrollment in the instructor studio to test checkout. Only the designated member can enter after a verified test payment. No real payment is collected.</p></div>':'</div>');
+async function academyAdminLoad(c){
+ if(!academyIs(c))return;
+ const id='academyAdminBody-'+c,el=$(id),gen=Symbol(c),session=token,epoch=academyAdminMountId;
+ if(!el)return;
+ academyAdminRequests.set(c,gen);
+ const current=()=>academyAdminRequests.get(c)===gen&&academyAdminMountId===epoch&&token===session&&$(id)===el;
+ el.innerHTML='<p role="status">Loading '+h(ACADEMY[c].name)+' settings…</p>';
+ try{const x=await api('academyAdmin',{course:c});if(current())academyAdminRender(c,x,el);}
+ catch(e){if(current())el.innerHTML='<p role="alert">'+h(e.message)+'</p><button data-act="academyAdminOpen" data-course="'+c+'">Retry</button>';}
+}
+function academyAdminRender(c,x,el){
+ if(!academyIs(c)||!el||!x)return;
+ const mode=x.accessPolicy?.mode,label=mode==='free'?'Free':mode==='paid'?'Paid — $65/month':mode==='test'?'Stripe test — selected member only':'Unavailable';
+ el.innerHTML='<div class="academy-card"><h3>'+h(ACADEMY[c].name)+'</h3><p><strong>Student access: '+h(label)+'</strong></p><p class="muted">'+(x.billingReady?'Live billing configured.':'Live Stripe billing is not configured. Free access works without payment.')+'</p><a href="'+JACASPAM_CLASSROOM+'/'+c+'?view=host" target="_blank" rel="noopener">Change access in instructor studio</a>'+
+ (c==='computer'?'<hr><h3>Stripe payment testing</h3><p>'+(x.testBillingReady?'Stripe test billing configured.':'Stripe test billing is not configured.')+'</p><p>'+(x.testEmail?'Designated test member: '+h(x.testEmail):'No designated test member configured.')+'</p><p class="muted">Only the designated member can use verified test payment access. No real payment is collected.</p></div>':'</div>');
 }
 async function academyAction(a,b){
  const c=b.dataset.course||tab,id=b.dataset.id;
@@ -302,8 +318,8 @@ async function academyAction(a,b){
   case 'academyComplete':{await api('academyProgress',{course:c,id,complete:true});b.textContent='Completed';b.disabled=true;toast('Lesson marked complete.');await academyMount();break;}
   case 'academyAdminOpen':await academyAdminLoad(c);break;
   case 'academyDemoRevoke':if(confirm('Revoke the no-payment test preview? The selected member may still test Stripe checkout if configured.')){await api('academyDemoRevoke',{course:c});toast('Test preview access revoked.');await academyAdminLoad(c);}break;
-  case 'academyNewLesson':academyAdminRender();break;
-  case 'academyEditLesson':academyAdminRender(academyAdminState?.lessons.find(l=>l.id===id));break;
+  case 'academyNewLesson':break;
+  case 'academyEditLesson':break;
   case 'academyDeleteLesson':if(confirm('Unpublish this written lesson?')){await api('academyRemove',{course:academyAdminCourse,id});await academyAdminLoad(academyAdminCourse);}break;
   case 'academyClearLive':await api('academyLive',{course:academyAdminCourse,clear:true});await academyAdminLoad(academyAdminCourse);break;
  }

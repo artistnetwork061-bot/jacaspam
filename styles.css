@@ -95,3 +95,17 @@
 .classroom .academy-reader .academy-notes{line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
 .academy-test-setup{border-color:#a9d4c6;background:#f7fcf9;margin:12px 0}
 .classroom .academy-live button{margin-top:8px}
+
+/* Independent class menus in the main admin dashboard */
+.academy-admin-menus{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:12px;align-items:start}
+.academy-admin-menu{border:1px solid #cddbd5;border-radius:10px;background:#fff;overflow:hidden;min-width:0}
+.academy-admin-menu summary{cursor:pointer;padding:15px;color:#17483c;line-height:1.45;list-style-position:inside;font-size:15px}
+.academy-admin-menu summary:focus-visible{outline:2px solid #18776c;outline-offset:-3px}
+.academy-admin-menu[open] summary{background:#e6f1eb;border-bottom:1px solid #d5e1db}
+.class-menu-label{display:block;margin-left:19px;color:#5d7069;font-size:12px;font-weight:400}
+.class-menu-content{padding:12px}
+.class-menu-actions{display:grid;gap:8px}
+.class-menu-actions a,.class-menu-actions button{display:block;width:100%;box-sizing:border-box;border:1px solid #cddbd5;border-radius:8px;padding:12px;text-align:left;font:inherit;color:#17483c;background:white;text-decoration:none;cursor:pointer}
+.class-menu-actions a:hover,.class-menu-actions button:hover{background:#edf5f1}
+.class-menu-status:not(:empty){margin-top:12px}
+.class-menu-status .academy-card{padding:12px;margin:0}
