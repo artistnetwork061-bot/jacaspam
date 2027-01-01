@@ -1,5 +1,5 @@
-// Jacaspam 1.3.8 — cached public shell, owner-bound push state and device diagnostics.
-const CACHE='jacaspam-shell-v1.3.8',V='1.3.8';
+// Jacaspam 1.3.9 — cached public shell, owner-bound push state and device diagnostics.
+const CACHE='jacaspam-shell-v1.3.9',V='1.3.9';
 const SHELL=['index.html','Admin.html','styles.css?v='+V,'app.js?v='+V,'config.js?v='+V,'manifest.webmanifest','icon-192.png','icon-512.png','iphone-install.gif'];
 const here=s=>new URL(s,self.registration.scope).href,shellURLs=new Set(SHELL.map(here));
 const covers=new Set(['trading','computer','english','tax','hha','pca','cpr','payment'].map(c=>here('cover-'+c+'.webp')));
