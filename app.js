@@ -74,7 +74,7 @@ function applyBadgeSnapshot(b,fallback){if(validBadge(b)){if(badgeSnapshot?.owne
  else if(!badgeSnapshot&&badgeCount(fallback)!==null){notificationCount=fallback;updateDeviceBadge(fallback);}}
 async function clearDeviceNotifications(clear=true){try{const r=await navigator.serviceWorker?.getRegistration();if(r)for(const n of await r.getNotifications())if(n.tag?.startsWith('jacaspam-'))n.close();}catch{}if(clear){const previousOwner=badgeSnapshot?.owner;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner});updateDeviceBadge(0);}}
 function clearSession(){academyReset();const previousOwner=badgeSnapshot?.owner;eraseMemberCache();clearTimeout(readTimer);needsHydrate=true;token='';user=null;storage.removeItem(KEY);reply=null;editing=null;upload=null;chat=[];chatSignature='';member='';overview=null;chatEpoch++;outbox.clear();deleting.clear();pushEnrollment=null;subscriptionSave=null;pushRegistered='';lastMeta=0;chatLoaded=false;chatError='';legacyChat=false;updateMark=null;confirmedMark=0;updatePending=false;if(!ADMIN)localStorage.removeItem('jacaspam-update-marker');notificationCount=0;badgeSnapshot=null;postBadge({type:'JACASPAM_BADGE_CLEAR',owner:previousOwner},'');updateDeviceBadge(0);modal.replaceChildren();}
-const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.10')}</div>`;
+const footer=()=>`<div class="footer">© 2026 Jacaspam${ADMIN?' | Admin':''} | Version ${h(CONFIG.VERSION||'1.3.11')}</div>`;
 const langSelect=()=>`<select id="language" aria-label="Language">${Object.entries(langNames).map(([k,v])=>`<option value="${k}" ${lang===k?'selected':''}>${v}</option>`).join('')}</select>`;
 // A consistent, compact login, registration and recovery experience.
 const authText={
@@ -276,7 +276,7 @@ const academyAdminRequests=new Map();
 function academyAdminShell(){
  const routes=Object.keys(ACADEMY).filter(c=>c==='trading'||c==='computer');
  const pending=Object.keys(UPCOMING);
- return '<section class="admin-card"><h2>Class Management</h2><div class="academy-admin-menus">'+[...routes,...pending].map(c=>{
+ return '<section class="admin-card"><h2>Class Management</h2><div class="class-menu-actions guest-meeting-action"><a href="'+JACASPAM_CLASSROOM+'/meeting?view=host" target="_blank" rel="noopener noreferrer">Quick Meeting — Guests <span aria-hidden="true">↗</span></a></div><div class="academy-admin-menus">'+[...routes,...pending].map(c=>{
   const active=routes.includes(c),name=(ACADEMY[c]||UPCOMING[c]).name,base=JACASPAM_CLASSROOM+'/'+c;
   return '<details class="academy-admin-menu"><summary><strong>'+h(name)+'</strong><span class="class-menu-label">'+(active?'Live classes':'Coming soon')+'</span></summary><div class="class-menu-content">'+(active?
    '<div class="class-menu-actions"><a href="'+base+'?view=host" target="_blank" rel="noopener">Instructor studio &amp; schedule</a><a href="'+base+'?view=student" target="_blank" rel="noopener">Student schedule</a><button data-act="academyAdminOpen" data-course="'+c+'">Enrollment &amp; payment status</button></div><div id="academyAdminBody-'+c+'" class="class-menu-status"></div>':

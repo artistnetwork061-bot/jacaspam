@@ -109,3 +109,7 @@
 .class-menu-actions a:hover,.class-menu-actions button:hover{background:#edf5f1}
 .class-menu-status:not(:empty){margin-top:12px}
 .class-menu-status .academy-card{padding:12px;margin:0}
+
+.guest-meeting-action{margin:0 0 12px}
+.guest-meeting-action a{display:flex;align-items:center;justify-content:space-between;font-weight:700;background:#e6f1eb;border-color:#b8d2c7}
+.guest-meeting-action a:focus-visible{outline:2px solid #18776c;outline-offset:2px}
